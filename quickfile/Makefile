@@ -19,18 +19,17 @@ PKG_MAINTAINER:=sbwml <admin@cooluc.com>
 PKG_LICENSE:=Apache-2.0
 PKG_LICENSE_FILES:=LICENSE
 
-PKG_BUILD_DEPENDS:=rust/host
 PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
-include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk
+include $(INCLUDE_DIR)/rust-package.mk
 
 define Package/quickfile
 	SECTION:=net
 	CATEGORY:=Network
 	SUBMENU:=Web Servers/Proxies
 	TITLE:=Quick File Manager
-	DEPENDS:=$(RUST_ARCH_DEPENDS) +liblzma
+	DEPENDS:=$(RUST_PKG_DEPENDS) +liblzma
 	URL:=https://git.cooluc.com/sbwml/quickfile
 endef
 
@@ -40,7 +39,22 @@ define Package/quickfile/description
   and the OpenWrt ecosystem.
 endef
 
+# 新版 rust-package.mk 默认 --offline（要求预打包 vendor/），上游源码包无 vendor/，改为在线拉取 crates
+CARGO_PKG_ARGS = --locked
+
 CARGO_PKG_VARS += QUICKFILE_VERSION=v$(PKG_VERSION)-r$(PKG_RELEASE)
+
+# 解压源码后注入轻量资源参数（适配路由器小内存）
+define Build/Prepare
+	$(call Build/Prepare/Default)
+	sed -i 's/^opt-level = .*/opt-level = 3/' $(PKG_BUILD_DIR)/Cargo.toml
+	sed -i 's/^lto = .*/lto = "thin"/' $(PKG_BUILD_DIR)/Cargo.toml
+	sed -i 's/^codegen-units = .*/codegen-units = 1/' $(PKG_BUILD_DIR)/Cargo.toml
+	sed -i 's/#\[tokio::main\]/#[tokio::main(flavor = "multi_thread", worker_threads = 2, max_blocking_threads = 12)]/' $(PKG_BUILD_DIR)/src/main.rs
+	sed -i 's/^const THUMB_CONCURRENCY: usize = .*/const THUMB_CONCURRENCY: usize = 2;/' $(PKG_BUILD_DIR)/src/handlers/file.rs
+	sed -i 's/^const THUMB_CACHE_MAX: usize = .*/const THUMB_CACHE_MAX: usize = 128;/' $(PKG_BUILD_DIR)/src/handlers/file.rs
+	sed -i 's/const THUMB_CACHE_TTL: Duration = Duration::from_secs(.*);/const THUMB_CACHE_TTL: Duration = Duration::from_secs(300);/' $(PKG_BUILD_DIR)/src/handlers/file.rs
+endef
 
 define Package/quickfile/install
 	$(INSTALL_DIR) $(1)/usr/bin
